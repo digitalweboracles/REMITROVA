@@ -13,6 +13,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Behind Render's HTTPS proxy: trust it so URLs/cookies use https
+        $middleware->trustProxies(at: '*');
         $middleware->prepend(HandleCors::class);
         $middleware->validateCsrfTokens(except: [
             'api/webhooks/paga/persistent-account',
