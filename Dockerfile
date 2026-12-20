@@ -14,6 +14,10 @@ RUN composer dump-autoload --optimize --no-dev \
  && chmod -R 777 storage bootstrap/cache \
  && chmod +x docker/entrypoint.sh
 
+# Render's container drops file capabilities -> exec of the binary fails with EPERM.
+# We listen on port 10000 (>1024), so the capability isn't needed.
+RUN setcap -r /usr/local/bin/frankenphp || true
+
 # Caddy serves /app/public over plain HTTP on Render's port (TLS is done by Render)
 ENV SERVER_NAME=":10000" \
     APP_ENV=production \
