@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\LedgerEntry;
 use App\Models\PersistentAccount;
 use App\Models\WebhookEvent;
+use App\Services\Payments\HitchPay\HitchPayWebhook;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\QueryException;
@@ -33,9 +34,19 @@ class ProcessPersistentAccountDeposit implements ShouldQueue
         }
 
         $payload = $event->payload;
-        $accountNumber = $payload['accountNumber'] ?? null;
-        $rawAmount = $payload['amount'] ?? null;
-        $transactionReference = $payload['transactionReference'] ?? $payload['referenceNumber'] ?? null;
+        $currency = null;
+
+        if ($event->provider === 'hitchpay') {
+            $deposit = HitchPayWebhook::extractDeposit($payload);
+            $accountNumber = $deposit['account'] ?? null;
+            $rawAmount = $deposit['amount'] ?? null;
+            $transactionReference = $deposit['reference'] ?? null;
+            $currency = $deposit['currency'] ?? null;
+        } else {
+            $accountNumber = $payload['accountNumber'] ?? null;
+            $rawAmount = $payload['amount'] ?? null;
+            $transactionReference = $payload['transactionReference'] ?? $payload['referenceNumber'] ?? null;
+        }
 
         if (!$accountNumber || $rawAmount === null || !$transactionReference) {
             $event->update(['processing_error' => 'Missing accountNumber, amount, or transactionReference in payload.']);
@@ -48,9 +59,17 @@ class ProcessPersistentAccountDeposit implements ShouldQueue
             return;
         }
 
-        $account = PersistentAccount::where('account_identifier', $accountNumber)->where('status', 'active')->first();
+        $account = PersistentAccount::where('account_identifier', $accountNumber)
+            ->where('status', 'active')
+            ->when($event->provider === 'hitchpay', fn ($q) => $q->where('provider', 'hitchpay'))
+            ->first();
         if (!$account) {
             $event->update(['processing_error' => "No active persistent_account found for account_identifier {$accountNumber}."]);
+            return;
+        }
+
+        if ($currency !== null && $account->wallet && $currency !== $account->wallet->currency) {
+            $event->update(['processing_error' => "Currency mismatch: event {$currency} vs wallet {$account->wallet->currency}. Not credited."]);
             return;
         }
 
